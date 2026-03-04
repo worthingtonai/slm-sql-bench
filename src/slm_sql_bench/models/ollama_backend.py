@@ -8,6 +8,7 @@ Ollama runs by default at http://localhost:11434.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -29,9 +30,9 @@ class OllamaBackend(ModelBackend):
     """
 
     model: str
-    url: str = "http://localhost:11434/api/generate"
     temperature: float = 0.0
     timeout_seconds: float = 300.0
+    base_url: str = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 
     def generate_sql(self, prompt: str) -> str:
         """
@@ -46,6 +47,8 @@ class OllamaBackend(ModelBackend):
         Raises:
             RuntimeError: If Ollama is unreachable or returns an error.
         """
+
+        url = f"{self.base_url.rstrip('/')}/api/generate"
         payload: dict[str, Any] = {
             "model": self.model,
             "prompt": prompt,
@@ -57,7 +60,7 @@ class OllamaBackend(ModelBackend):
         }
 
         request = Request(
-            self.url,
+            url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
