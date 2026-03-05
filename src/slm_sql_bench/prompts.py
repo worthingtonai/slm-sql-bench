@@ -9,82 +9,52 @@ We keep prompt construction in one place so:
 
 from __future__ import annotations
 
-import re
-from functools import lru_cache
 
+_SQLITE_STRICT_RULES = """\
+You are a SQLite SQL generator.
+Return ONLY a single SQLite SELECT query.
 
-# Regex to extract table names from SQLite CREATE TABLE statements.
-#
-# Matches patterns like:
-#   CREATE TABLE Artist (...)
-#   CREATE TABLE "Artist" (...)
-#   CREATE TABLE IF NOT EXISTS Album (...)
-#
-# Explanation:
-#   CREATE\s+TABLE            -> literal "CREATE TABLE" with flexible spacing
-#   (?:IF\s+NOT\s+EXISTS\s+)? -> optional "IF NOT EXISTS" clause (non-capturing)
-#   ("?)                      -> optional opening double quote (captured as group 1)
-#   (\w+)                     -> table name (alphanumeric + underscore)
-#   \1                        -> matching closing quote if one was opened
-#
-# Assumptions:
-# - Table names consist of word characters only (\w+).
-# - Only double quotes are considered for quoted identifiers.
-# - This is sufficient for standard SQLite DDL as returned by
-#   `sqlite_master` and avoids full SQL parsing for simplicity.
-_TABLE_RE = re.compile(
-    r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("?)(\w+)\1',
-    re.IGNORECASE,
-)
+STRICT RULES (follow exactly):
+- Use SQLite syntax only.
+- Do NOT use TOP; use LIMIT for row limits.
+- One statement only.
+- SELECT only (no PRAGMA, no ATTACH/DETACH).
+- No data modification (no INSERT/UPDATE/DELETE/DROP).
+- No comments, no explanation, no markdown, no backticks.
+- Use only columns from the whitelist AND only on the tables they belong to (don’t use a column on the wrong table alias).
+- Do NOT guess column names. If a column is not listed, you may not use it.
+- Do NOT pluralize or rename tables; use exact names from the schema.
+- Prefer explicit JOIN ... ON ... using matching key columns.
+- If you cannot answer without guessing columns, return exactly:
+  SELECT NULL WHERE 1=0;
+- If the query does not already include LIMIT, add LIMIT 5.
+"""
 
-
-@lru_cache(maxsize=1)
-def _extract_table_names(schema_ddl: str) -> tuple[str, ...]:
-    """
-    Extract table names from SQLite DDL.
-
-    This function is cached because the schema does not change during
-    a benchmark run. Repeated calls with the same schema string will
-    return instantly.
-
-    Args:
-        schema_ddl: Schema DDL string extracted from SQLite.
-
-    Returns:
-        Sorted tuple of unique table names.
-    """
-    names = {match.group(2) for match in _TABLE_RE.finditer(schema_ddl)}
-    return tuple(sorted(names))
-
-
-def build_sql_prompt(schema_ddl: str, question: str) -> str:
+def build_sql_prompt(*, schema_ddl: str, schema_columns: str, question: str) -> str:
     """
     Build a prompt that asks for a single safe SQLite SELECT query.
 
     Args:
         schema_ddl: Schema DDL string extracted from SQLite.
+        schema_columns: Compact schema whitelist, e.g.:
+            Artist(ArtistId, Name)
+            Album(AlbumId, Title, ArtistId)
         question: Natural language question.
 
     Returns:
         A prompt string.
     """
-    tables = _extract_table_names(schema_ddl)
-    allowed_tables = ", ".join(tables) if tables else "(unknown)"
+    question_clean = question.strip()
+    schema_columns_clean = schema_columns.strip()
+    schema_ddl_clean = schema_ddl.strip()
 
     return (
-        "You are a SQL assistant.\n"
-        "Return ONLY a single SQLite SELECT query.\n"
-        "Rules:\n"
-        "- One statement only\n"
-        "- SELECT only (no PRAGMA, no ATTACH/DETACH)\n"
-        "- No data modification (no INSERT/UPDATE/DELETE/DROP)\n"
-        "- No comments, no explanation\n"
-        "- Use ONLY table/column names that appear in the schema\n"
-        "- Do NOT pluralize or rename tables; use exact names from the schema\n\n"
-        f"Allowed tables (exact names): {allowed_tables}\n\n"
-        "Database schema:\n"
-        f"{schema_ddl}\n\n"
+        f"{_SQLITE_STRICT_RULES}\n\n"
+        "SCHEMA WHITELIST (tables and columns):\n"
+        f"{schema_columns_clean}\n\n"
+        "FULL SCHEMA DDL (reference only):\n"
+        f"{schema_ddl_clean}\n\n"
         "Question:\n"
-        f"{question}\n\n"
-        "SQL:"
+        f"{question_clean}\n\n"
+        "SQL:\n"
     )

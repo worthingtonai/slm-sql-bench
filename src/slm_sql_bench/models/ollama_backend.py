@@ -31,8 +31,8 @@ class OllamaBackend(ModelBackend):
 
     model: str
     temperature: float = 0.0
-    timeout_seconds: float = 300.0
-    base_url: str = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+    timeout_seconds: float = 480
+    base_url: str = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 
     def generate_sql(self, prompt: str) -> str:
         """

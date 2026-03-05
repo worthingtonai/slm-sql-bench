@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from slm_sql_bench.config import RunConfig
-from slm_sql_bench.db import get_schema_ddl, query_rows
+from slm_sql_bench.db import query_rows
 from slm_sql_bench.metrics import collect_metrics_end, collect_metrics_start
 from slm_sql_bench.models.base import ModelBackend
 from slm_sql_bench.prompts import build_sql_prompt
@@ -62,18 +62,17 @@ def default_cases() -> list[Case]:
         ),
         Case(
             case_id="country_totals",
-            question="Top 3 total invoice amount by billing country",
+            question="Total invoice amount by billing country",
         ),
         Case(
-            case_id="revenue_by_artist_top10",
-            question="List the top 3 artists by total sales revenue",
+            case_id="clasical_playlist",
+            question="Playlist that have Clasical in their name",
         ),
         Case(
             case_id="customers_jazz_not_rock",
             question=(
                 "List customers (FirstName, LastName) who purchased at least one "
-                "track in the 'Jazz' genre but never purchased any track in the "
-                "'Rock' genre"
+                "track in the 'Jazz' genre."
             ),
         ),
         Case(
@@ -93,33 +92,32 @@ def default_cases() -> list[Case]:
         ),
     ]
 
-def run_case(
+def run_case(  # pylint: disable=too-many-arguments
+    *,
     backend: ModelBackend,
-    conn: Any,
+    conn,
     case: Case,
     cfg: RunConfig,
+    schema_ddl: str,
+    schema_columns: str,
 ) -> dict[str, Any]:
     """
     Run a single case and return a JSON-serializable record.
-
-    Args:
-        backend: Model backend responsible for generating SQL.
-        conn: SQLite connection (or compatible API).
-        case: Benchmark case.
-        cfg: Run configuration.
-
-    Returns:
-        A record containing SQL, errors (if any), result preview, and metrics.
     """
-    schema = get_schema_ddl(conn)
-    prompt = build_sql_prompt(schema, case.question)
+    prompt = build_sql_prompt(
+        schema_ddl=schema_ddl,
+        schema_columns=schema_columns,
+        question=case.question,
+    )
 
     LOGGER.info("case=%s backend=%s", case.case_id, type(backend).__name__)
-    LOGGER.debug("schema_len=%d", len(schema))
+    LOGGER.debug("schema_ddl_len=%d schema_columns_len=%d", len(schema_ddl), len(schema_columns))
     LOGGER.debug("prompt_head=%r", prompt[:400])
 
     start_t, proc = collect_metrics_start()
+
     error: str | None = None
+    sql_candidate: str | None = None
     sql: str | None = None
     rows: list[dict[str, Any]] | None = None
 
@@ -137,7 +135,6 @@ def run_case(
         error = f"{type(exc).__name__}: {exc}"
         LOGGER.warning("case=%s unsafe_sql=%s", case.case_id, error)
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        # Broad by design: benchmarking should record failures, not crash.
         error = f"{type(exc).__name__}: {exc}"
         LOGGER.exception("case=%s failed", case.case_id)
 

@@ -101,3 +101,46 @@ def get_schema_ddl(conn: sqlite3.Connection) -> str:
         if ddl:
             parts.append(f"-- {name}\n{ddl.strip()};")
     return "\n\n".join(parts).strip()
+
+
+def get_table_names(conn: sqlite3.Connection) -> tuple[str, ...]:
+    """
+    Return all user table names (excluding SQLite internal tables).
+
+    Args:
+        conn: SQLite connection.
+
+    Returns:
+        Sorted tuple of table names.
+    """
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master "
+        "WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+        "ORDER BY name"
+    ).fetchall()
+    return tuple(row[0] for row in rows)
+
+
+def get_schema_columns(conn: sqlite3.Connection) -> str:
+    """
+    Return an LLM-friendly schema whitelist: Table(col1, col2, ...)
+
+    Uses PRAGMA table_info so we don't try to parse DDL.
+
+    Args:
+        conn: SQLite connection.
+
+    Returns:
+        Multiline string of table(column, ...) entries.
+    """
+    tables = get_table_names(conn)
+    lines: list[str] = []
+
+    for table_name in tables:
+        # PRAGMA does not support parameter binding for identifiers.
+        safe_table = table_name.replace("'", "''")
+        cols = conn.execute(f"PRAGMA table_info('{safe_table}')").fetchall()
+        col_names = [col[1] for col in cols]  # (cid, name, type, notnull, dflt_value, pk)
+        lines.append(f"{table_name}({', '.join(col_names)})")
+
+    return "\n".join(lines)

@@ -11,11 +11,11 @@ import logging
 import time
 from pathlib import Path
 from typing import Any
-
+import hashlib
 import typer
 
 from slm_sql_bench.config import CHINOOK_DB_PATH, DEFAULT_RESULTS_PATH, RunConfig
-from slm_sql_bench.db import connect, exec_script, get_schema_ddl
+from slm_sql_bench.db import connect, exec_script, get_schema_columns, get_schema_ddl
 from slm_sql_bench.models.stub import StubBackend
 from slm_sql_bench.prompts import build_sql_prompt
 from slm_sql_bench.runner import default_cases, run_case
@@ -36,20 +36,27 @@ def _select_backend(backend_name: str, model: str):
     return StubBackend()
 
 
-def _maybe_warmup_backend(backend, backend_name: str, warmup: bool, schema_ddl: str) -> float:
+def _maybe_warmup_backend(
+    backend,
+    backend_name: str,
+    warmup: bool,
+    schema_ddl: str,
+    schema_columns: str,
+) -> float:
     """Warm up the backend (if applicable) and return warmup seconds."""
     if not (backend_name.lower() == "ollama" and warmup):
         return 0.0
 
     warmup_prompt = build_sql_prompt(
         schema_ddl=schema_ddl,
+        schema_columns=schema_columns,
         question="Return SELECT 1 AS ok.",
     )
+
     t0 = time.perf_counter()
     _ = backend.generate_sql(warmup_prompt)
     warmup_seconds = time.perf_counter() - t0
     return warmup_seconds
-
 
 def _run_cases(
     *,
@@ -58,6 +65,8 @@ def _run_cases(
     cfg: RunConfig,
     out: Path,
     run_metadata: dict[str, Any],
+    schema_ddl: str,
+    schema_columns: str,
 ) -> None:
     """Execute benchmark cases and write JSONL results."""
     cases = default_cases()
@@ -72,6 +81,8 @@ def _run_cases(
                 conn=conn,
                 case=case,
                 cfg=cfg,
+                schema_ddl=schema_ddl,
+                schema_columns=schema_columns,
             )
 
             record["run"] = run_metadata
@@ -178,11 +189,14 @@ def run(
         out.parent.mkdir(parents=True, exist_ok=True)
 
         schema_ddl = get_schema_ddl(conn)
+        schema_columns = get_schema_columns(conn)
+
         warmup_seconds = _maybe_warmup_backend(
             backend=backend,
             backend_name=backend_name,
             warmup=warmup,
             schema_ddl=schema_ddl,
+            schema_columns=schema_columns,
         )
 
         if warmup_seconds > 0.0:
@@ -195,6 +209,8 @@ def run(
             "model": model if backend_name.lower() == "ollama" else None,
             "warmup_seconds": warmup_seconds,
             "max_rows": max_rows,
+            "schema_ddl_sha256": hashlib.sha256(schema_ddl.encode("utf-8")).hexdigest(),
+            "schema_columns_sha256": hashlib.sha256(schema_columns.encode("utf-8")).hexdigest(),
         }
 
         _run_cases(
@@ -203,6 +219,8 @@ def run(
             cfg=cfg,
             out=out,
             run_metadata=run_metadata,
+            schema_ddl=schema_ddl,
+            schema_columns=schema_columns,
         )
 
         overall_duration = time.perf_counter() - overall_start
